@@ -22,6 +22,7 @@
 #include <linux/compiler.h>
 #include "part_dos.h"
 #include <part.h>
+#include <part_efi.h>
 
 #define DOS_PART_DEFAULT_SECTOR 512
 
@@ -98,6 +99,23 @@ static int test_block_type(unsigned char *buffer)
 	return -1;
 }
 
+/*
+ * A GPT disk carries a protective MBR that passes test_block_type(), so
+ * part_init()'s cached-type shortcut kept a GPT disk typed as DOS once the
+ * host rewrote it. Reject it here; a full scan then selects EFI.
+ */
+static bool is_gpt_protective_mbr(const unsigned char *buf)
+{
+	const dos_partition_t *pt = (const dos_partition_t *)(buf + DOS_PART_TBL_OFFSET);
+	int i;
+
+	for (i = 0; i < 4; i++)
+		if (pt[i].sys_ind == EFI_PMBR_OSTYPE_EFI_GPT)
+			return true;
+
+	return false;
+}
+
 static int part_test_dos(struct blk_desc *desc)
 {
 #ifndef CONFIG_XPL_BUILD
@@ -108,6 +126,9 @@ static int part_test_dos(struct blk_desc *desc)
 		return -1;
 
 	if (test_block_type((unsigned char *)mbr) != DOS_MBR)
+		return -1;
+
+	if (is_gpt_protective_mbr((unsigned char *)mbr))
 		return -1;
 
 	if (desc->sig_type == SIG_TYPE_NONE && mbr->unique_mbr_signature) {
@@ -121,6 +142,9 @@ static int part_test_dos(struct blk_desc *desc)
 		return -1;
 
 	if (test_block_type(buffer) != DOS_MBR)
+		return -1;
+
+	if (is_gpt_protective_mbr(buffer))
 		return -1;
 #endif
 
